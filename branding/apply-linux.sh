@@ -283,6 +283,14 @@ if [[ "$VARIANTE" == "cliente" ]]; then
 # @PRODUCT@: liga o acesso (o @N@.path sobe o serviço) e abre o app.
 # O acesso desliga sozinho quando o app fecha (@N@-vigia).
 : > /run/@N@/abrir 2>/dev/null || true
+# r10: espera o serviço ficar pronto (até 10 s) antes de abrir a janela. Se a
+# janela abrir primeiro, ela vira o servidor; quando o serviço sobe, o RustDesk
+# fecha essa janela e abre outra (--no-server): era o "abre e fecha".
+i=0
+while ! pgrep -f "^/usr/share/@N@/@N@ --server" >/dev/null 2>&1 && [ "$i" -lt 20 ]; do
+	sleep 0.5; i=$((i + 1))
+done
+[ "$i" -gt 0 ] && sleep 1
 exec /usr/share/@N@/@N@ "$@"
 EOF
   write_tpl "$X/usr/share/$N/files/opc-vigia.sh" 755 <<'EOF'
@@ -295,7 +303,10 @@ app_aberto() {
 	for d in /proc/[0-9]*; do
 		[ "$(readlink "$d/exe" 2>/dev/null)" = "$APP" ] || continue
 		a1=$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null | sed -n 2p)
-		case "$a1" in --*) continue ;; esac   # --server, --tray, --cm...
+		case "$a1" in
+			--no-server) ;;                    # r10: janela reaberta pelo RustDesk
+			--*) continue ;;                   # --server, --tray, --cm...
+		esac
 		return 0
 	done
 	return 1
@@ -341,6 +352,18 @@ import 'dart:io' show exit;"
       if (isLinux) exit(0);
       await windowManager.hide();
     }"
+  # r10: fim do atendimento também fecha a janela reaberta pelo RustDesk (--no-server)
+  replace_text src/server/connection.rs '        if a1.starts_with(b"--") {' \
+'        if a1.starts_with(b"--") && a1 != b"--no-server" {'
+  # r10: renderização por software (Mesa) em todas as janelas do cliente.
+  # Em alguns Ubuntu (Wayland/Xwayland) a aceleração falha (eglMakeCurrent failed).
+  # A janela do cliente é simples; captura e envio da tela não usam isto.
+  replace_text flutter/linux/main.cc '#include <dlfcn.h>' '#include <dlfcn.h>
+#include <stdlib.h>'
+  replace_text flutter/linux/main.cc 'int main(int argc, char** argv) {
+  if (!flutter_rustdesk_core_main()) {' 'int main(int argc, char** argv) {
+  setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);  // OPC r10 (cliente Linux)
+  if (!flutter_rustdesk_core_main()) {'
 else
   echo "  técnico: serviço normal (só conexões de saída)"
 fi
@@ -374,6 +397,10 @@ if [[ "$VARIANTE" == "cliente" ]]; then
   grep -qF "systemctl enable ${N}.path" res/DEBIAN/postinst || die "cliente: gatilho de abertura"
   sh -n "res/opc-linux/usr/share/${N}/opc-abrir.sh" && sh -n "res/opc-linux/usr/share/${N}/files/opc-vigia.sh" || die "cliente: script com erro de sintaxe"
   grep -qF "if (isLinux) exit(0);" flutter/lib/desktop/widgets/tabbar_widget.dart || die "cliente: fechar encerra o app"
+  grep -qF -- '--server" >/dev/null' "res/opc-linux/usr/share/${N}/opc-abrir.sh" || die "cliente r10: espera do serviço"
+  grep -qF -- '--no-server) ;;' "res/opc-linux/usr/share/${N}/files/opc-vigia.sh" || die "cliente r10: vigia --no-server"
+  grep -qF 'a1 != b"--no-server"' src/server/connection.rs || die "cliente r10: fim do atendimento --no-server"
+  grep -qF 'setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);' flutter/linux/main.cc || die "cliente r10: render por software"
 else
   grep -qF "systemctl enable ${N}" res/DEBIAN/postinst || die "técnico: serviço"
 fi

@@ -355,18 +355,20 @@ import 'dart:io' show exit;"
   # r10: fim do atendimento também fecha a janela reaberta pelo RustDesk (--no-server)
   replace_text src/server/connection.rs '        if a1.starts_with(b"--") {' \
 '        if a1.starts_with(b"--") && a1 != b"--no-server" {'
-  # r10: renderização por software (Mesa) em todas as janelas do cliente.
-  # Em alguns Ubuntu (Wayland/Xwayland) a aceleração falha (eglMakeCurrent failed).
-  # A janela do cliente é simples; captura e envio da tela não usam isto.
-  replace_text flutter/linux/main.cc '#include <dlfcn.h>' '#include <dlfcn.h>
-#include <stdlib.h>'
-  replace_text flutter/linux/main.cc 'int main(int argc, char** argv) {
-  if (!flutter_rustdesk_core_main()) {' 'int main(int argc, char** argv) {
-  setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);  // OPC r10 (cliente Linux)
-  if (!flutter_rustdesk_core_main()) {'
 else
   echo "  técnico: serviço normal (só conexões de saída)"
 fi
+
+# r10 (cliente) / técnico r5: renderização por software (Mesa) em todas as janelas.
+# Em alguns Ubuntu (Wayland/Xwayland) a aceleração falha (eglMakeCurrent failed).
+# Captura e envio da tela não usam isto. Como o 3º argumento é 0, quem já
+# definiu a variável manda: LIBGL_ALWAYS_SOFTWARE=0 volta a usar a placa de vídeo.
+replace_text flutter/linux/main.cc '#include <dlfcn.h>' '#include <dlfcn.h>
+#include <stdlib.h>'
+replace_text flutter/linux/main.cc 'int main(int argc, char** argv) {
+  if (!flutter_rustdesk_core_main()) {' 'int main(int argc, char** argv) {
+  setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);  // OPC (Linux): render por software
+  if (!flutter_rustdesk_core_main()) {'
 
 echo "== Linux 4/5 ícone do menu (.svg)"
 # o menu prefere o .svg ao .png; o svg só embrulha o ícone 256 que o apply.sh
@@ -400,9 +402,10 @@ if [[ "$VARIANTE" == "cliente" ]]; then
   grep -qF -- '--server" >/dev/null' "res/opc-linux/usr/share/${N}/opc-abrir.sh" || die "cliente r10: espera do serviço"
   grep -qF -- '--no-server) ;;' "res/opc-linux/usr/share/${N}/files/opc-vigia.sh" || die "cliente r10: vigia --no-server"
   grep -qF 'a1 != b"--no-server"' src/server/connection.rs || die "cliente r10: fim do atendimento --no-server"
-  grep -qF 'setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);' flutter/linux/main.cc || die "cliente r10: render por software"
 else
   grep -qF "systemctl enable ${N}" res/DEBIAN/postinst || die "técnico: serviço"
 fi
+grep -qF 'setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);' flutter/linux/main.cc || die "render por software"
+grep -qxF '#include <stdlib.h>' flutter/linux/main.cc || die "render por software (include)"
 grep -q 'data:image/png;base64,' res/scalable.svg || die "ícone (.svg)"
 echo "pacote Linux ${N} (${PRODUCT}) pronto para o build"
